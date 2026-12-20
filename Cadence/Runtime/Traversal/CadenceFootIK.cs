@@ -3,16 +3,21 @@ using UnityEngine;
 namespace Cadence
 {
     /// <summary>
-    /// Lightweight <c>OnAnimatorIK</c> foot-sticking solver that aligns feet cleanly to slopes,
-    /// stairs, and vertical walls during wall-runs.
-    /// Automatically fades out smoothly while airborne or performing high-speed overrides.
+    /// Analytic two-bone Foot IK solver running in <c>LateUpdate</c> after PlayableGraph evaluation.
+    /// Unlike <c>OnAnimatorIK</c>, this works reliably on PlayableGraph-only Animators with no
+    /// Animator Controller AND supports child model hierarchies (e.g., <c>Vex_Model</c>).
+    /// Preserves animated foot lift during swing phase and supports wall-normal foot sticking on wall-runs.
     /// </summary>
-    [RequireComponent(typeof(Animator))]
+    [DefaultExecutionOrder(300)]
     [AddComponentMenu("Cadence/Cadence Foot IK")]
     public class CadenceFootIK : MonoBehaviour
     {
+        [Header("Animator Reference")]
+        [Tooltip("Optional explicit Animator (same GameObject or child). Auto-detected if empty.")]
+        public Animator targetAnimator;
+
         [Header("Activation")]
-        [Tooltip("Enable/disable procedural foot IK placement.")]
+        [Tooltip("Enable/disable procedural two-bone Foot IK.")]
         public bool enableFootIK = true;
 
         [Tooltip("Master IK weight multiplier [0..1].")]
@@ -23,7 +28,7 @@ namespace Cadence
         public LayerMask groundMask = ~0;
 
         [Header("Raycasting")]
-        [Tooltip("Height above each foot bone where the downward probe starts.")]
+        [Tooltip("Distance above/away from each foot bone where the probe ray begins.")]
         [Range(0.1f, 1f)]
         public float rayStartHeight = 0.45f;
 
@@ -40,41 +45,23 @@ namespace Cadence
         [Range(1f, 25f)]
         public float weightBlendSpeed = 12f;
 
-        [Tooltip("Maximum pelvis drop when one foot stands lower than the other (stairs/slopes).")]
-        [Range(0f, 0.5f)]
-        public float maxPelvisDrop = 0.28f;
-
         private Animator animator;
+        private Transform leftUpperLeg, leftLowerLeg, leftFoot;
+        private Transform rightUpperLeg, rightLowerLeg, rightFoot;
+        private bool bonesCached;
+
         private float currentWeight;
         private Vector3 probeDirection = Vector3.down;
         private float targetWeight = 1f;
-        private bool ikCallbackSeen;
-        private int framesWaited;
-
-        /// <summary>True once Unity has actually invoked OnAnimatorIK on this Animator.</summary>
-        public bool IsReceivingIKCallbacks => ikCallbackSeen;
 
         private void Awake()
         {
-            animator = GetComponent<Animator>();
-        }
-
-        private void Update()
-        {
-            // OnAnimatorIK is only invoked for Animator Controller layers with "IK Pass" enabled and may
-            // never fire when the Animator is driven purely by a PlayableGraph. Fail loudly, not silently.
-            if (!ikCallbackSeen && enableFootIK && framesWaited >= 0 && ++framesWaited >= 120)
-            {
-                framesWaited = -1;
-                Debug.LogWarning("[Cadence] CadenceFootIK has not received OnAnimatorIK after 120 frames, so Foot IK is inactive. " +
-                                 "Unity only calls OnAnimatorIK for Animator Controller layers with 'IK Pass' enabled; " +
-                                 "a PlayableGraph-only Animator may never receive it.", this);
-            }
+            ResolveAnimatorAndBones();
         }
 
         /// <summary>
         /// Updates the active surface probe direction and target weight (called by <see cref="CadenceCharacterController"/>).
-        /// For example, pass <c>-wallNormal</c> while wall-running so feet plant on the wall!
+        /// For example, pass <c>-wallNormal</c> while wall-running so feet plant against the wall.
         /// </summary>
         public void SetSurfaceMode(Vector3 surfaceDownDirection, float desiredWeight)
         {
@@ -84,78 +71,126 @@ namespace Cadence
             targetWeight = Mathf.Clamp01(desiredWeight);
         }
 
-        private void OnAnimatorIK(int layerIndex)
+        private void LateUpdate()
         {
-            if (animator == null || !animator.isHuman)
+            if (!bonesCached)
             {
-                return;
+                ResolveAnimatorAndBones();
+                if (!bonesCached) return;
             }
-
-            ikCallbackSeen = true;
 
             float goal = enableFootIK ? targetWeight * ikWeight : 0f;
             currentWeight = Mathf.MoveTowards(currentWeight, goal, weightBlendSpeed * Time.deltaTime);
-
             if (currentWeight <= 0.005f)
             {
-                animator.SetIKPositionWeight(AvatarIKGoal.LeftFoot, 0f);
-                animator.SetIKRotationWeight(AvatarIKGoal.LeftFoot, 0f);
-                animator.SetIKPositionWeight(AvatarIKGoal.RightFoot, 0f);
-                animator.SetIKRotationWeight(AvatarIKGoal.RightFoot, 0f);
                 return;
             }
 
-            float leftDrop = SolveFoot(AvatarIKGoal.LeftFoot, HumanBodyBones.LeftFoot, out bool leftHit);
-            float rightDrop = SolveFoot(AvatarIKGoal.RightFoot, HumanBodyBones.RightFoot, out bool rightHit);
+            SolveLeg(leftUpperLeg, leftLowerLeg, leftFoot);
+            SolveLeg(rightUpperLeg, rightLowerLeg, rightFoot);
+        }
 
-            // Slightly lower the body pelvis only when probing downward on uneven ground/stairs.
-            if (probeDirection.y < -0.7f && (leftHit || rightHit))
+        private void SolveLeg(Transform hip, Transform knee, Transform foot)
+        {
+            if (hip == null || knee == null || foot == null) return;
+
+            Vector3 origin = foot.position - probeDirection * rayStartHeight;
+            if (!Physics.Raycast(origin, probeDirection, out RaycastHit hit, rayStartHeight + rayLength, groundMask, QueryTriggerInteraction.Ignore))
             {
-                float drop = Mathf.Max(leftDrop, rightDrop);
-                drop = Mathf.Clamp(drop, 0f, maxPelvisDrop);
-                animator.bodyPosition += Vector3.down * (drop * currentWeight * 0.65f);
+                return;
+            }
+
+            // Preserve animated foot lift so swing-phase feet still clear the ground.
+            float lift = footHeightOffset;
+            if (probeDirection.y < -0.7f)
+            {
+                float footHeightAboveRoot = Vector3.Dot(foot.position - transform.position, -probeDirection);
+                lift = Mathf.Max(footHeightOffset, footHeightAboveRoot);
+            }
+
+            Vector3 targetPos = hit.point + hit.normal * lift;
+            Vector3 blendedTarget = Vector3.Lerp(foot.position, targetPos, currentWeight);
+
+            SolveTwoBoneIK(hip, knee, foot, blendedTarget);
+
+            // Align foot rotation smoothly toward the surface normal.
+            Quaternion alignDelta = Quaternion.FromToRotation(-probeDirection, hit.normal);
+            foot.rotation = Quaternion.Slerp(foot.rotation, alignDelta * foot.rotation, currentWeight);
+        }
+
+        /// <summary>
+        /// Analytic law-of-cosines two-bone IK solver adjusting hip and knee rotations cleanly.
+        /// </summary>
+        private static void SolveTwoBoneIK(Transform hip, Transform knee, Transform foot, Vector3 targetPos)
+        {
+            Vector3 hipPos = hip.position;
+            Vector3 kneePos = knee.position;
+            Vector3 footPos = foot.position;
+
+            float upperLen = Vector3.Distance(hipPos, kneePos);
+            float lowerLen = Vector3.Distance(kneePos, footPos);
+            float maxReach = Mathf.Max(0.01f, upperLen + lowerLen - 0.005f);
+            float minReach = Mathf.Abs(upperLen - lowerLen) + 0.005f;
+
+            Vector3 toTarget = targetPos - hipPos;
+            float dist = Mathf.Clamp(toTarget.magnitude, minReach, maxReach);
+            if (dist <= 1e-4f) return;
+
+            Vector3 currentToFoot = footPos - hipPos;
+            if (currentToFoot.sqrMagnitude <= 1e-6f) return;
+
+            // Rotate the whole leg plane so the hip-to-foot axis aims at the target.
+            Quaternion aimDelta = Quaternion.FromToRotation(currentToFoot.normalized, toTarget.normalized);
+            hip.rotation = aimDelta * hip.rotation;
+
+            // Recompute knee bend angle using law of cosines.
+            float cosAngle = Mathf.Clamp(
+                (upperLen * upperLen + lowerLen * lowerLen - dist * dist) / (2f * upperLen * lowerLen),
+                -1f, 1f);
+            float desiredKneeAngle = Mathf.Acos(cosAngle) * Mathf.Rad2Deg;
+
+            Vector3 thighDir = (knee.position - hip.position).normalized;
+            Vector3 shinDir = (foot.position - knee.position).normalized;
+            float currentKneeAngle = Vector3.Angle(-thighDir, shinDir);
+            float angleDiff = desiredKneeAngle - currentKneeAngle;
+
+            Vector3 bendAxis = Vector3.Cross(thighDir, shinDir);
+            if (bendAxis.sqrMagnitude > 1e-6f && Mathf.Abs(angleDiff) > 0.01f)
+            {
+                knee.rotation = Quaternion.AngleAxis(-angleDiff, bendAxis.normalized) * knee.rotation;
             }
         }
 
-        private float SolveFoot(AvatarIKGoal goal, HumanBodyBones bone, out bool didHit)
+        private void ResolveAnimatorAndBones()
         {
-            Transform footBone = animator.GetBoneTransform(bone);
-            if (footBone == null)
+            if (targetAnimator != null)
             {
-                didHit = false;
-                animator.SetIKPositionWeight(goal, 0f);
-                animator.SetIKRotationWeight(goal, 0f);
-                return 0f;
+                animator = targetAnimator;
             }
-
-            Vector3 origin = footBone.position - probeDirection * rayStartHeight;
-            if (Physics.Raycast(origin, probeDirection, out RaycastHit hit, rayStartHeight + rayLength, groundMask, QueryTriggerInteraction.Ignore))
+            else
             {
-                didHit = true;
-                // Keep the animated foot lift so swing-phase feet still leave the ground; only the
-                // difference between the animated ground plane and the real ground is corrected.
-                float lift = footHeightOffset;
-                if (probeDirection.y < -0.7f)
+                animator = GetComponent<Animator>();
+                if (animator == null)
                 {
-                    lift = Mathf.Max(footHeightOffset, Vector3.Dot(footBone.position - transform.position, -probeDirection));
+                    animator = GetComponentInChildren<Animator>();
                 }
-                Vector3 targetPos = hit.point + hit.normal * lift;
-                Quaternion currentRot = animator.GetIKRotation(goal);
-                Quaternion alignRot = Quaternion.FromToRotation(-probeDirection, hit.normal) * currentRot;
-
-                animator.SetIKPositionWeight(goal, currentWeight);
-                animator.SetIKRotationWeight(goal, currentWeight);
-                animator.SetIKPosition(goal, targetPos);
-                animator.SetIKRotation(goal, alignRot);
-
-                float drop = Vector3.Dot(footBone.position - targetPos, -probeDirection);
-                return Mathf.Max(0f, drop);
             }
 
-            didHit = false;
-            animator.SetIKPositionWeight(goal, 0f);
-            animator.SetIKRotationWeight(goal, 0f);
-            return 0f;
+            if (animator == null || !animator.isHuman)
+            {
+                bonesCached = false;
+                return;
+            }
+
+            leftUpperLeg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            leftLowerLeg = animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+            leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+            rightUpperLeg = animator.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+            rightLowerLeg = animator.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+            rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
+
+            bonesCached = leftUpperLeg != null && leftLowerLeg != null && leftFoot != null
+                       && rightUpperLeg != null && rightLowerLeg != null && rightFoot != null;
         }
     }
 }

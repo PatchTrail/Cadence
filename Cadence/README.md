@@ -24,8 +24,15 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - [Root Motion & Traversal Guide](Docs/02_RootMotion_And_Traversal.md)
 - [Controls, Foot IK & Tools Guide](Docs/03_Controls_FootIK_And_Tools.md)
 
+## What's New in v1.1
+- **Child-`Animator` Bridge (`CadenceAnimatorBridge`)**: Supports `Vex_Player` &rarr; child `Vex_Model` hierarchies automatically with zero manual wiring.
+- **Two-Bone `LateUpdate` Foot IK**: Analytic law-of-cosines solver that works on PlayableGraph-only Animators (no Animator Controller required!), preserves animated foot lift, and aligns feet against walls on wall-runs.
+- **Automatic Vaulting**: Double forward probe (waist hit + chest clearance) against `Vaultable` obstacles; uses `vaultClip` root motion or a procedural arc fallback.
+- **Contextual Targets (`CadenceTarget`)**: Tag enemies, interactables, ladders, ziplines, bounce pads, and props; controller exposes `CurrentTarget`, `TargetDistance`, and `TargetDirection`.
+- **`PlayMasked()` One-Liner**: Auto-creates/reuses a named `BodyRegion`-masked layer, fades in, plays the clip, and fades the layer back to `0` on completion.
+- **Lean & Tilt Signals**: Exposes smoothed `WallLeanAngle` and `SlideTilt` for camera rigs and character tilt.
+
 ## Known Limitations
-- **Vaulting is not implemented.** `Vaultable` surfaces are tag/gizmo only; `CadenceMoveState.Vaulting` is never entered.
-- **Crawling** is entered when crouched under blocked headroom; the `Crawlable` tag is not read yet.
-- **Foot IK** needs `OnAnimatorIK` callbacks (Animator Controller with *IK Pass*); see the Foot IK guide.
-- No camera rig is included; `CadenceInputReader.LookInput` is exposed but unused.
+- No camera rig is included; `CadenceInputReader.LookInput` is exposed for your camera script.
+- `Crawlable` tag is gizmo/metadata only; crawling triggers under any collider blocking standing headroom.
+- Root motion deltas received in `OnAnimatorMove` are consumed on the next frame's `Update` sweep.

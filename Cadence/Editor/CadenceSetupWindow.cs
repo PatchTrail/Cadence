@@ -123,6 +123,12 @@ namespace Cadence.Editor
 
                 EditorGUILayout.LabelField($"Move State: {watchedController.MoveState}");
                 EditorGUILayout.LabelField($"Grounded: {watchedController.IsGrounded}   |   Speed: {watchedController.WorldVelocity.magnitude:0.00} m/s");
+                EditorGUILayout.LabelField($"Wall Lean: {watchedController.WallLeanAngle:0.0}°   |   Slide Tilt: {watchedController.SlideTilt:0.0}°");
+                if (watchedController.CurrentTarget != null)
+                {
+                    var tgt = watchedController.CurrentTarget;
+                    EditorGUILayout.LabelField($"Target: {tgt.gameObject.name} [{tgt.kind}] ({watchedController.TargetDistance:0.0} m)");
+                }
                 if (motor != null)
                 {
                     EditorGUILayout.LabelField($"Capsule Height: {motor.CurrentHeight:0.00} m");

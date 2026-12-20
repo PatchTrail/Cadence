@@ -19,7 +19,8 @@ namespace Cadence.Editor
                 Selection.activeGameObject = go;
             }
 
-            if (go.GetComponent<Animator>() == null) Undo.AddComponent<Animator>(go);
+            // Only add Animator on root if no child model (e.g., Vex_Model) already owns one.
+            if (go.GetComponentInChildren<Animator>() == null) Undo.AddComponent<Animator>(go);
             if (go.GetComponent<CapsuleCollider>() == null) Undo.AddComponent<CapsuleCollider>(go);
 
             // A collider moved by transform without a Rigidbody is treated as a static collider that

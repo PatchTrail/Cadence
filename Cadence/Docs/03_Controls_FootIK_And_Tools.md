@@ -12,10 +12,10 @@ Works out of the box with Unity Input System 6.7:
 To use your own rebindable `InputActionAsset`, assign it to `customActions` with actions named: `Move`, `Look`, `Jump`, `Sprint`, `Crouch`, `Climb`.
 
 ## 2. Sticky Feet (`CadenceFootIK`)
-- Automatically casts rays downward on slopes/stairs (`SetSurfaceMode(Vector3.down, 1f)`).
-- During wall-runs, `CadenceCharacterController` automatically aims Foot IK toward `-activeWallNormal` so feet plant on the wall!
-- Adjust `footHeightOffset` to match your character's sole thickness, and `maxPelvisDrop` for stairs.
-- **Requires `OnAnimatorIK`**, which Unity only calls for Animator Controller layers with *IK Pass* enabled. If it never fires (e.g. a PlayableGraph-only Animator), `CadenceFootIK` logs a warning after 120 frames and stays inactive.
+- Uses an analytic **two-bone IK solver in `LateUpdate`** (works directly on PlayableGraph-only Animators with no Animator Controller required, and supports child `Vex_Model` rigs).
+- Casts rays downward on slopes/stairs (`SetSurfaceMode(Vector3.down, 1f)`) while preserving animated foot lift during swing phase.
+- During wall-runs, `CadenceCharacterController` aims Foot IK toward `-activeWallNormal` so feet plant against the wall.
+- Adjust `footHeightOffset` to match your character's sole thickness.
 
 ## 3. Clip Trimmer & Retimer (`Tools > Cadence > Clip Trimmer & Retimer`)
 Trim start/end seconds, adjust playback speed, toggle looping, and export a fresh `.anim` asset directly inside Unity.

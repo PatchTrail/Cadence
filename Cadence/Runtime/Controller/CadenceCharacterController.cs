@@ -68,12 +68,33 @@ namespace Cadence
         [Tooltip("Cooldown after detaching from a climb so holding Climb doesn't re-attach on the next frame.")]
         [Range(0.05f, 1.0f)] public float climbReattachCooldown = 0.3f;
 
+        [Header("Vaulting")]
+        [Tooltip("Automatically vault over Vaultable obstacles when pressing Jump near them.")]
+        public bool enableVaulting = true;
+        [Range(0.4f, 2.0f)] public float vaultProbeDistance = 1.0f;
+        [Range(0.2f, 1.2f)] public float vaultDuration = 0.42f;
+        [Range(0.5f, 3.0f)] public float vaultForwardDistance = 1.35f;
+        [Range(0.05f, 1.0f)] public float vaultCooldown = 0.35f;
+
+        [Header("Lean & Tilt Signals")]
+        [Tooltip("Target visual/camera roll angle (degrees) while wall-running.")]
+        [Range(0f, 30f)] public float wallRunLeanDegrees = 12f;
+        [Tooltip("Target visual pitch/tilt angle (degrees) while sliding.")]
+        [Range(0f, 30f)] public float slideTiltDegrees = 8f;
+        [Range(2f, 25f)] public float leanBlendSpeed = 10f;
+
+        [Header("Target Sensor (Enemies / Interactables)")]
+        [Range(1f, 15f)] public float targetScanRadius = 5f;
+        [Range(15f, 180f)] public float targetScanConeAngle = 75f;
+        public LayerMask targetLayerMask = ~0;
+
         [Header("Animation Clips (Optional Drag-and-Drop)")]
         public CadenceClipConfig idleClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Idle };
         public CadenceClipConfig walkClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
         public CadenceClipConfig sprintClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
         public CadenceClipConfig jumpClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal };
         public CadenceClipConfig slideClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal, rootMotionWeight = 1f };
+        public CadenceClipConfig vaultClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal, rootMotionWeight = 1f };
         public CadenceClipConfig crouchClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
         public CadenceClipConfig wallRunLeftClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
         public CadenceClipConfig wallRunRightClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
@@ -91,6 +112,17 @@ namespace Cadence
         public Vector3 ActiveWallNormal => activeWallNormal;
         public int ActiveWallSide => activeWallSide;
 
+        /// <summary>Smoothed camera/body roll angle in degrees (negative = left wall, positive = right wall).</summary>
+        public float WallLeanAngle { get; private set; }
+
+        /// <summary>Smoothed forward/back tilt angle in degrees while sliding.</summary>
+        public float SlideTilt { get; private set; }
+
+        /// <summary>Best <see cref="CadenceTarget"/> currently inside the forward sensor cone.</summary>
+        public CadenceTarget CurrentTarget { get; private set; }
+        public float TargetDistance { get; private set; }
+        public Vector3 TargetDirection { get; private set; }
+
         private CadenceKinematicMotor motor;
         private CadenceAnimator cadenceAnim;
         private CadenceInputReader input;
@@ -102,9 +134,14 @@ namespace Cadence
         private float slideTimer;
         private float wallCooldownTimer;
         private float climbCooldownTimer;
+        private float vaultCooldownTimer;
+        private float vaultTimer;
+        private Vector3 vaultStartPos;
+        private Vector3 vaultEndPos;
         private Vector3 activeWallNormal;
         private int activeWallSide;
         private CadenceSurface activeWallSurface;
+        private readonly Collider[] targetOverlapBuffer = new Collider[16];
 
         private void Awake()
         {
@@ -127,17 +164,23 @@ namespace Cadence
 
             if (wallCooldownTimer > 0f) wallCooldownTimer -= dt;
             if (climbCooldownTimer > 0f) climbCooldownTimer -= dt;
+            if (vaultCooldownTimer > 0f) vaultCooldownTimer -= dt;
             // Only refresh coyote time while not rising, so the ground probe still reading "grounded"
             // for a few frames after take-off (high frame rates) can't grant a second jump.
             if (motor.IsGrounded && verticalVelocity <= 0.01f) lastGroundedTime = Time.time;
 
             DesiredMoveDirection = ComputeDesiredMoveDirection(input.MoveInput);
+            ScanForTarget();
 
             bool jumpPressed = input.ConsumeJumpPressed();
             bool crouchPressed = input.ConsumeCrouchPressed();
 
             switch (MoveState)
             {
+                case CadenceMoveState.Vaulting:
+                    UpdateVaulting(dt);
+                    break;
+
                 case CadenceMoveState.WallRunning:
                     UpdateWallRun(dt, jumpPressed);
                     break;
@@ -155,6 +198,7 @@ namespace Cadence
                     break;
             }
 
+            UpdateLeanSignals(dt);
             UpdateFootIK();
             UpdateAnimations();
         }
@@ -172,6 +216,12 @@ namespace Cadence
                     EnterSlide();
                     return;
                 }
+            }
+
+            // Try vaulting over a low Vaultable obstacle when pressing Jump near it.
+            if (enableVaulting && jumpPressed && vaultCooldownTimer <= 0f && TryStartVault())
+            {
+                return;
             }
 
             // Try attaching to a Climbable wall straight ahead.
@@ -403,6 +453,130 @@ namespace Cadence
 
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(-activeWallNormal, Vector3.up), rotationSpeed * dt);
             motor.MoveHybrid(climbMove * dt, dt, allowGroundSnap: false);
+        }
+
+        private bool TryStartVault()
+        {
+            // Waist ray must hit a Vaultable obstacle, and chest ray must be clear above it.
+            if (!motor.ProbeForwardWall(transform.forward, vaultProbeDistance, 0.38f, out RaycastHit waistHit, out CadenceSurface surf)
+                || surf == null || !surf.IsVaultable)
+            {
+                return false;
+            }
+
+            Vector3 chestOrigin = transform.position + Vector3.up * (motor.standingHeight * 0.85f);
+            if (Physics.Raycast(chestOrigin, transform.forward, vaultProbeDistance + 0.3f, motor.collisionMask, QueryTriggerInteraction.Ignore))
+            {
+                return false;
+            }
+
+            MoveState = CadenceMoveState.Vaulting;
+            vaultTimer = 0f;
+            vaultStartPos = transform.position;
+            float obstacleTopY = waistHit.collider.bounds.max.y;
+            vaultEndPos = transform.position + (-waistHit.normal).normalized * vaultForwardDistance;
+            vaultEndPos.y = Mathf.Max(transform.position.y, obstacleTopY + 0.05f);
+            verticalVelocity = 0f;
+
+            cadenceAnim.Play(vaultClip, 0, () =>
+            {
+                if (MoveState == CadenceMoveState.Vaulting && vaultClip.IsValid && vaultClip.rootMotionWeight > 0.5f)
+                {
+                    ExitVault();
+                }
+            }, true);
+
+            return true;
+        }
+
+        private void UpdateVaulting(float dt)
+        {
+            vaultTimer += dt;
+            float t = Mathf.Clamp01(vaultTimer / Mathf.Max(0.05f, vaultDuration));
+
+            // If vaultClip supplies root motion, sweep it directly; otherwise drive a smooth procedural arc.
+            if (vaultClip.IsValid && vaultClip.rootMotionWeight > 0.5f)
+            {
+                motor.MoveHybrid(Vector3.zero, dt, allowGroundSnap: false);
+            }
+            else
+            {
+                float arcHeight = Mathf.Sin(t * Mathf.PI) * 0.35f;
+                Vector3 nextPos = Vector3.Lerp(vaultStartPos, vaultEndPos, t) + Vector3.up * arcHeight;
+                motor.MoveHybrid(nextPos - transform.position, dt, allowGroundSnap: false);
+            }
+
+            if (t >= 1f)
+            {
+                ExitVault();
+            }
+        }
+
+        private void ExitVault()
+        {
+            vaultCooldownTimer = vaultCooldown;
+            cadenceAnim.ReleaseLayerPriority(0);
+            MoveState = motor.IsGrounded ? CadenceMoveState.Grounded : CadenceMoveState.Airborne;
+        }
+
+        private void UpdateLeanSignals(float dt)
+        {
+            float targetLean = MoveState == CadenceMoveState.WallRunning
+                ? activeWallSide * wallRunLeanDegrees
+                : 0f;
+            float targetSlide = MoveState == CadenceMoveState.Sliding
+                ? slideTiltDegrees
+                : 0f;
+
+            WallLeanAngle = Mathf.MoveTowards(WallLeanAngle, targetLean, leanBlendSpeed * 5f * dt);
+            SlideTilt = Mathf.MoveTowards(SlideTilt, targetSlide, leanBlendSpeed * 5f * dt);
+        }
+
+        private void ScanForTarget()
+        {
+            int count = Physics.OverlapSphereNonAlloc(
+                transform.position + Vector3.up,
+                targetScanRadius,
+                targetOverlapBuffer,
+                targetLayerMask,
+                QueryTriggerInteraction.Collide);
+
+            CadenceTarget best = null;
+            float bestScore = float.MinValue;
+            float bestDist = 0f;
+            Vector3 bestDir = Vector3.zero;
+            Vector3 forward = transform.forward;
+            Vector3 eyePos = transform.position + Vector3.up * (motor.CurrentHeight * 0.7f);
+
+            for (int i = 0; i < count; i++)
+            {
+                var col = targetOverlapBuffer[i];
+                if (col == null) continue;
+                var target = col.GetComponentInParent<CadenceTarget>();
+                if (target == null || target.gameObject == gameObject) continue;
+
+                Vector3 toTarget = target.FocusPoint - eyePos;
+                float dist = toTarget.magnitude;
+                float maxDist = target.maxDetectDistance > 0f ? target.maxDetectDistance : targetScanRadius;
+                if (dist > maxDist || dist <= 1e-4f) continue;
+
+                Vector3 dir = toTarget / dist;
+                float angle = Vector3.Angle(forward, dir);
+                if (angle > targetScanConeAngle) continue;
+
+                float score = target.priority * 100f - dist * 2f - angle * 0.25f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = target;
+                    bestDist = dist;
+                    bestDir = dir;
+                }
+            }
+
+            CurrentTarget = best;
+            TargetDistance = bestDist;
+            TargetDirection = bestDir;
         }
 
         private void UpdateFootIK()

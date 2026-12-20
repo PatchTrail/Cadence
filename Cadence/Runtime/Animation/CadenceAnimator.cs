@@ -7,19 +7,22 @@ using UnityEngine.Playables;
 namespace Cadence
 {
     /// <summary>
-    /// Clean-room Playables animation engine inspired by modern code-driven animation systems.
-    /// Supports layered blending with AvatarMasks, priority-based interrupts, NotifyState time windows,
-    /// guaranteed OnEnd callbacks, and root-motion forwarding directly into a kinematic motor.
+    /// Clean-room Playables animation engine supporting layered blending with runtime <see cref="BodyRegion"/> masks,
+    /// child-Animator bridging (<see cref="CadenceAnimatorBridge"/>), priority-based interrupts,
+    /// NotifyState time windows, guaranteed OnEnd callbacks, and zero snap-back root-motion forwarding.
     /// </summary>
-    [RequireComponent(typeof(Animator))]
     [AddComponentMenu("Cadence/Cadence Animator")]
     public class CadenceAnimator : MonoBehaviour
     {
+        [Header("Animator Reference")]
+        [Tooltip("Optional explicit Animator (same GameObject or child model like Vex_Model). Auto-detected if empty.")]
+        public Animator targetAnimator;
+
         [Header("Root Motion")]
         [Tooltip("If enabled, OnAnimatorMove deltas are forwarded to the attached ICadenceRootMotionReceiver instead of snapping back.")]
         public bool forwardRootMotion = true;
 
-        [Tooltip("Optional override layer multiplier for global root motion strength.")]
+        [Tooltip("Optional override multiplier for global root motion strength.")]
         [Range(0f, 2f)]
         public float rootMotionScale = 1f;
 
@@ -48,12 +51,13 @@ namespace Cadence
 
         private AnimationLayerMixerPlayable layerMixer;
         private readonly List<CadenceLayer> layers = new List<CadenceLayer>();
+        private readonly Dictionary<string, CadenceLayer> layersByName = new Dictionary<string, CadenceLayer>();
         private ICadenceRootMotionReceiver rootMotionReceiver;
         private bool isGraphInitialized;
 
         private void Awake()
         {
-            Animator = GetComponent<Animator>();
+            ResolveAnimatorAndBridge();
             rootMotionReceiver = GetComponent<ICadenceRootMotionReceiver>();
             EnsureGraph();
         }
@@ -108,12 +112,24 @@ namespace Cadence
         }
 
         /// <summary>
-        /// Intercepts Animator root motion deltas and feeds them directly into the kinematic motor
-        /// so slides, vaults, dodges, and climbs physically move the capsule with zero snap-back.
+        /// Called directly by Unity when the Animator lives on this GameObject.
+        /// For child Animators, <see cref="CadenceAnimatorBridge"/> forwards here instead.
         /// </summary>
         private void OnAnimatorMove()
         {
-            if (!forwardRootMotion || Animator == null)
+            if (Animator != null && Animator.gameObject == gameObject)
+            {
+                HandleAnimatorMove(Animator.deltaPosition, Animator.deltaRotation);
+            }
+        }
+
+        /// <summary>
+        /// Receives world-space root motion deltas from either this GameObject or a child <see cref="CadenceAnimatorBridge"/>
+        /// and forwards them directly into the kinematic motor sweep (zero snap-back).
+        /// </summary>
+        public void HandleAnimatorMove(Vector3 deltaPosition, Quaternion deltaRotation)
+        {
+            if (!forwardRootMotion)
             {
                 return;
             }
@@ -126,8 +142,8 @@ namespace Cadence
             if (rootMotionReceiver != null && CurrentRootMotionWeight > 0.001f)
             {
                 rootMotionReceiver.ReceiveRootMotionDelta(
-                    Animator.deltaPosition * rootMotionScale,
-                    Animator.deltaRotation,
+                    deltaPosition * rootMotionScale,
+                    deltaRotation,
                     CurrentRootMotionWeight);
             }
         }
@@ -150,9 +166,10 @@ namespace Cadence
                 return;
             }
 
+            ResolveAnimatorAndBridge();
             if (Animator == null)
             {
-                Animator = GetComponent<Animator>();
+                return;
             }
 
             Graph = PlayableGraph.Create($"Cadence_{gameObject.name}");
@@ -163,6 +180,7 @@ namespace Cadence
             output.SetSourcePlayable(layerMixer);
 
             layers.Clear();
+            layersByName.Clear();
             AddLayer("Base", null, false, 1f);
 
             Graph.Play();
@@ -196,7 +214,26 @@ namespace Cadence
             }
 
             layers.Add(layer);
+            if (!string.IsNullOrEmpty(layerName))
+            {
+                layersByName[layerName] = layer;
+            }
             return layer;
+        }
+
+        /// <summary>
+        /// Finds a named layer, creating it with the given <see cref="BodyRegion"/> mask if absent.
+        /// </summary>
+        public CadenceLayer GetOrCreateLayer(string layerName, BodyRegion region = BodyRegion.FullBody, bool isAdditive = false)
+        {
+            EnsureGraph();
+            if (layersByName.TryGetValue(layerName, out CadenceLayer existing))
+            {
+                return existing;
+            }
+
+            AvatarMask mask = CadenceBodyMask.GetMask(region);
+            return AddLayer(layerName, mask, isAdditive, 0f);
         }
 
         /// <summary>
@@ -213,7 +250,7 @@ namespace Cadence
         }
 
         /// <summary>
-        /// Plays a <see cref="CadenceClipConfig"/> on the specified layer.
+        /// Plays a <see cref="CadenceClipConfig"/> on the specified layer index.
         /// </summary>
         public bool Play(CadenceClipConfig config, int layerIndex = 0, Action onEnd = null, bool forceInterrupt = false)
         {
@@ -223,19 +260,62 @@ namespace Cadence
             }
 
             EnsureGraph();
+            if (!isGraphInitialized) return false;
+
             int layerCountBefore = layers.Count;
             var layer = GetLayer(layerIndex);
             bool layerAutoCreated = layers.Count > layerCountBefore;
             bool started = layer.Play(config, onEnd, forceInterrupt);
 
-            // GetLayer() creates missing layers at weight 0; without this the clip would play invisibly.
+            // GetLayer() creates missing layers at weight 0; fade up so the clip is visible.
             if (started && layerAutoCreated && layerIndex > 0)
             {
                 layer.SetWeight(1f, config.fadeDuration);
             }
+
             if (started && verboseLogging)
             {
                 Debug.Log($"[Cadence] Layer {layerIndex} -> {config.clip.name} (RM={config.rootMotionWeight:0.00}, Prio={config.priority})", this);
+            }
+            return started;
+        }
+
+        /// <summary>
+        /// One-line masked overlay playback: creates/reuses a named layer with the requested <see cref="BodyRegion"/> mask,
+        /// fades it in, plays the clip, and automatically fades the layer back to 0 when a non-looping clip finishes.
+        /// </summary>
+        public bool PlayMasked(
+            CadenceClipConfig config,
+            string layerName,
+            BodyRegion region,
+            bool isAdditive = false,
+            Action onEnd = null,
+            bool forceInterrupt = false)
+        {
+            if (config == null || !config.IsValid)
+            {
+                return false;
+            }
+
+            var layer = GetOrCreateLayer(layerName, region, isAdditive);
+            float fade = Mathf.Max(0.05f, config.fadeDuration);
+
+            bool started = layer.Play(config, () =>
+            {
+                if (!config.loop)
+                {
+                    layer.SetWeight(0f, fade);
+                }
+                onEnd?.Invoke();
+            }, forceInterrupt);
+
+            if (started)
+            {
+                layer.SetWeight(1f, fade);
+                if (verboseLogging)
+                {
+                    Debug.Log($"[Cadence] Masked '{layerName}' ({region}) -> {config.clip.name}", this);
+                }
             }
             return started;
         }
@@ -248,6 +328,38 @@ namespace Cadence
             if (layerIndex >= 0 && layerIndex < layers.Count)
             {
                 layers[layerIndex].ReleasePriority();
+            }
+        }
+
+        private void ResolveAnimatorAndBridge()
+        {
+            if (targetAnimator != null)
+            {
+                Animator = targetAnimator;
+            }
+            else
+            {
+                Animator = GetComponent<Animator>();
+                if (Animator == null)
+                {
+                    Animator = GetComponentInChildren<Animator>();
+                }
+            }
+
+            if (Animator == null)
+            {
+                return;
+            }
+
+            // If Animator lives on a child model (e.g., Vex_Model), auto-attach and bind the forwarding bridge.
+            if (Animator.gameObject != gameObject)
+            {
+                var bridge = Animator.GetComponent<CadenceAnimatorBridge>();
+                if (bridge == null)
+                {
+                    bridge = Animator.gameObject.AddComponent<CadenceAnimatorBridge>();
+                }
+                bridge.Bind(this);
             }
         }
 
