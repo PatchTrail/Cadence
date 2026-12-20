@@ -72,6 +72,17 @@ namespace Cadence.Editor
                     if (GUILayout.Button("New Surface Profile")) CreateSurfaceProfileAsset();
                     if (GUILayout.Button("Open Clip Trimmer")) CadenceClipTrimmerWindow.Open();
                 }
+
+                EditorGUILayout.Space(4);
+                EditorGUILayout.LabelField("Tag Selected Geometry As:", EditorStyles.miniBoldLabel);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("WallRun")) TagSelectedSurface(wallRun: true);
+                    if (GUILayout.Button("Climb")) TagSelectedSurface(climb: true);
+                    if (GUILayout.Button("Vault")) TagSelectedSurface(vault: true);
+                    if (GUILayout.Button("Crawl")) TagSelectedSurface(crawl: true);
+                    if (GUILayout.Button("Slide")) TagSelectedSurface(slide: true);
+                }
             }
         }
 
@@ -158,6 +169,28 @@ namespace Cadence.Editor
                 int chars = FindObjectsByType<CadenceCharacterController>(FindObjectsInactive.Include).Length;
                 int surfaces = FindObjectsByType<CadenceSurface>(FindObjectsInactive.Include).Length;
                 EditorGUILayout.LabelField($"Characters: {chars}   |   Tagged Surfaces: {surfaces}");
+            }
+        }
+
+        private static void TagSelectedSurface(
+            bool wallRun = false,
+            bool climb = false,
+            bool crawl = false,
+            bool vault = false,
+            bool slide = false)
+        {
+            foreach (var go in Selection.gameObjects)
+            {
+                if (go == null) continue;
+                var surf = go.GetComponent<CadenceSurface>();
+                if (surf == null) surf = Undo.AddComponent<CadenceSurface>(go);
+                else Undo.RecordObject(surf, "Tag CadenceSurface");
+
+                surf.wallRunnable = wallRun;
+                surf.climbable = climb;
+                surf.crawlable = crawl;
+                surf.vaultable = vault;
+                surf.slideSurface = slide;
             }
         }
 

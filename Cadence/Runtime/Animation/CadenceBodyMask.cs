@@ -44,6 +44,12 @@ namespace Cadence
     {
         private static readonly Dictionary<BodyRegion, AvatarMask> regionCache = new Dictionary<BodyRegion, AvatarMask>();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCache()
+        {
+            regionCache.Clear();
+        }
+
         /// <summary>
         /// Returns a cached <see cref="AvatarMask"/> matching the specified humanoid <see cref="BodyRegion"/> flags.
         /// </summary>

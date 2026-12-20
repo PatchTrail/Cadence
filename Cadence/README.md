@@ -24,6 +24,13 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - [Root Motion & Traversal Guide](Docs/02_RootMotion_And_Traversal.md)
 - [Controls, Foot IK & Tools Guide](Docs/03_Controls_FootIK_And_Tools.md)
 
+## What's New in v1.3
+- **Procedural Parkour Layer (`CadenceProceduralParkour`)**: Works in `LateUpdate` on top of *any* basic Run/Jump animation (PlayableGraph-only or child `Vex_Model` rigs):
+  - **Wall-Run Body Lean**: Tilts the visual model outward away from the active wall.
+  - **Inside Hand-on-Wall Two-Bone IK**: Raycasts along `-wallNormal`, plants the inside palm cleanly on the wall (`palmSurfaceOffset`), aligns fingers up-and-forward, and optionally splays the proximal fingers into an open bracing hand.
+  - **Outside Arm Counter-Balance**: Spreads the free arm outward during wall-runs.
+  - **Landing Pelvis Squash & Recovery**: Dips the hips proportional to vertical impact speed and springs smoothly back up.
+
 ## What's New in v1.2
 - **Zero-Dependency 3rd-Person Orbit Camera (`CadenceOrbitCamera`)**: Reads `LookInput`, dynamically lowers for crouch/crawl/slide, pushes shoulder away from active walls, adds speed FOV kick + Dutch roll + landing thud, and uses asymmetric fast-in/slow-out sphere-cast collision.
 - **Optional Cinemachine 3.x Bridge (`CadenceCinemachineBridge`)**: Lives in its own `Cadence.Cinemachine` asmdef using `versionDefines` (`CADENCE_HAS_CINEMACHINE`) — zero errors without Cinemachine, auto-enables when `com.unity.cinemachine` 3.0+ is installed.

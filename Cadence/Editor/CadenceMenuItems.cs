@@ -33,6 +33,7 @@ namespace Cadence.Editor
             if (go.GetComponent<CadenceKinematicMotor>() == null) Undo.AddComponent<CadenceKinematicMotor>(go);
             if (go.GetComponent<CadenceInputReader>() == null) Undo.AddComponent<CadenceInputReader>(go);
             if (go.GetComponent<CadenceFootIK>() == null) Undo.AddComponent<CadenceFootIK>(go);
+            if (go.GetComponent<CadenceProceduralParkour>() == null) Undo.AddComponent<CadenceProceduralParkour>(go);
             if (go.GetComponent<CadenceCharacterController>() == null) Undo.AddComponent<CadenceCharacterController>(go);
         }
 

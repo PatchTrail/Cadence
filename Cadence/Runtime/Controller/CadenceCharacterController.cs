@@ -44,6 +44,8 @@ namespace Cadence
         [Range(1f, 20f)] public float jumpForce = 7.2f;
         [Range(-40f, -2f)] public float gravity = -20f;
         [Range(0f, 0.3f)] public float coyoteTime = 0.12f;
+        [Tooltip("Buffer window so pressing Jump slightly before landing still executes on touchdown.")]
+        [Range(0f, 0.3f)] public float jumpBufferTime = 0.12f;
 
         [Header("Slide")]
         [Tooltip("Code-driven slide burst speed (used when Slide clip rootMotionWeight < 1).")]
@@ -103,6 +105,12 @@ namespace Cadence
         public CadenceClipConfig crawlClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
         [Tooltip("Optional. Played while airborne once higher-priority clips (jump) have finished.")]
         public CadenceClipConfig fallClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
+        [Tooltip("Optional. Played briefly upon touching down after a fall.")]
+        public CadenceClipConfig landClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal };
+        [Tooltip("Optional. Played when landing hard while moving forward.")]
+        public CadenceClipConfig rollClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal, rootMotionWeight = 1f };
+        [Tooltip("Optional. Played when kicking off a wall-run.")]
+        public CadenceClipConfig wallJumpOffClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal };
 
         public CadenceMoveState MoveState { get; private set; } = CadenceMoveState.Grounded;
         public Vector3 WorldVelocity => motor != null ? motor.CurrentVelocity : Vector3.zero;
@@ -131,8 +139,11 @@ namespace Cadence
         private Vector3 planarVelocity;
         private float verticalVelocity;
         private float lastGroundedTime = -10f;
+        private float lastJumpPressedTime = -10f;
+        private bool wasGroundedLastFrame = true;
         private float slideTimer;
         private float wallCooldownTimer;
+        private Collider lastWallCollider;
         private float climbCooldownTimer;
         private float vaultCooldownTimer;
         private float vaultTimer;
@@ -173,6 +184,8 @@ namespace Cadence
             ScanForTarget();
 
             bool jumpPressed = input.ConsumeJumpPressed();
+            if (jumpPressed) lastJumpPressedTime = Time.time;
+            bool bufferedJump = (Time.time - lastJumpPressedTime) <= jumpBufferTime;
             bool crouchPressed = input.ConsumeCrouchPressed();
 
             switch (MoveState)
@@ -194,9 +207,22 @@ namespace Cadence
                     break;
 
                 default:
-                    UpdateStandardMovement(dt, jumpPressed, crouchPressed);
+                    UpdateStandardMovement(dt, bufferedJump, crouchPressed);
                     break;
             }
+
+            if (!wasGroundedLastFrame && motor.IsGrounded)
+            {
+                lastWallCollider = null;
+                if (MoveState == CadenceMoveState.Grounded)
+                {
+                    if (input.MoveInput.sqrMagnitude > 0.2f && rollClip.IsValid)
+                        cadenceAnim.Play(rollClip, 0, null, true);
+                    else if (landClip.IsValid)
+                        cadenceAnim.Play(landClip, 0, null, true);
+                }
+            }
+            wasGroundedLastFrame = motor.IsGrounded;
 
             UpdateLeanSignals(dt);
             UpdateFootIK();
@@ -239,16 +265,19 @@ namespace Cadence
             }
 
             // Try attaching to a WallRunnable wall on left/right when airborne & moving fast enough.
-            if (!motor.IsGrounded && wallCooldownTimer <= 0f && planarVelocity.magnitude >= wallRunMinSpeed)
+            // Uses per-wall cooldown so you can immediately ping-pong L -> R -> L -> R across corridors!
+            if (!motor.IsGrounded && planarVelocity.magnitude >= wallRunMinSpeed)
             {
                 if (motor.ProbeSideWall(transform.right, wallProbeDistance, out RaycastHit wallHit, out int side, out CadenceSurface wallSurf))
                 {
-                    if (wallSurf != null && wallSurf.IsWallRunnable)
+                    bool blockedBySameWall = wallHit.collider == lastWallCollider && wallCooldownTimer > 0f;
+                    if (!blockedBySameWall && wallSurf != null && wallSurf.IsWallRunnable)
                     {
                         MoveState = CadenceMoveState.WallRunning;
                         activeWallNormal = wallHit.normal;
                         activeWallSide = side;
                         activeWallSurface = wallSurf;
+                        lastWallCollider = wallHit.collider;
                         verticalVelocity = Mathf.Max(verticalVelocity, 0f);
                         return;
                     }
@@ -268,12 +297,13 @@ namespace Cadence
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, rotationSpeed * dt);
             }
 
-            // Gravity & Coyote-time jump.
+            // Gravity & Coyote-time + buffered jump.
             bool canJump = (Time.time - lastGroundedTime) <= coyoteTime;
             if (jumpPressed && canJump && motor.HasHeadroom(motor.standingHeight))
             {
                 verticalVelocity = jumpForce;
                 lastGroundedTime = -10f;
+                lastJumpPressedTime = -10f;
                 cadenceAnim.Play(jumpClip, 0, null, true);
             }
             else if (motor.IsGrounded && verticalVelocity < 0f)
@@ -396,7 +426,8 @@ namespace Cadence
                 ExitWallRun();
                 verticalVelocity = jumpForce;
                 planarVelocity += activeWallNormal * wallJumpOutForce;
-                cadenceAnim.Play(jumpClip, 0, null, true);
+                lastJumpPressedTime = -10f;
+                cadenceAnim.Play(wallJumpOffClip.IsValid ? wallJumpOffClip : jumpClip, 0, null, true);
                 return;
             }
 
