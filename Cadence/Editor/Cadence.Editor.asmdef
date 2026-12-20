@@ -3,8 +3,7 @@
     "rootNamespace": "Cadence.Editor",
     "references": [
         "Cadence",
-        "Unity.InputSystem",
-        "Unity.Mathematics"
+        "Unity.InputSystem"
     ],
     "includePlatforms": [
         "Editor"

@@ -15,6 +15,7 @@ To use your own rebindable `InputActionAsset`, assign it to `customActions` with
 - Automatically casts rays downward on slopes/stairs (`SetSurfaceMode(Vector3.down, 1f)`).
 - During wall-runs, `CadenceCharacterController` automatically aims Foot IK toward `-activeWallNormal` so feet plant on the wall!
 - Adjust `footHeightOffset` to match your character's sole thickness, and `maxPelvisDrop` for stairs.
+- **Requires `OnAnimatorIK`**, which Unity only calls for Animator Controller layers with *IK Pass* enabled. If it never fires (e.g. a PlayableGraph-only Animator), `CadenceFootIK` logs a warning after 120 frames and stays inactive.
 
 ## 3. Clip Trimmer & Retimer (`Tools > Cadence > Clip Trimmer & Retimer`)
 Trim start/end seconds, adjust playback speed, toggle looping, and export a fresh `.anim` asset directly inside Unity.

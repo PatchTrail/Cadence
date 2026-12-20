@@ -8,6 +8,7 @@ namespace Cadence
     /// Works out of the box with sensible defaults (WASD, Mouse, Space, Shift, C/Ctrl, E)
     /// and optionally accepts an <see cref="InputActionAsset"/> for custom project rebinding.
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     [AddComponentMenu("Cadence/Cadence Input Reader")]
     public class CadenceInputReader : MonoBehaviour
     {

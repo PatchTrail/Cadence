@@ -222,8 +222,17 @@ namespace Cadence
                 return false;
             }
 
+            EnsureGraph();
+            int layerCountBefore = layers.Count;
             var layer = GetLayer(layerIndex);
+            bool layerAutoCreated = layers.Count > layerCountBefore;
             bool started = layer.Play(config, onEnd, forceInterrupt);
+
+            // GetLayer() creates missing layers at weight 0; without this the clip would play invisibly.
+            if (started && layerAutoCreated && layerIndex > 0)
+            {
+                layer.SetWeight(1f, config.fadeDuration);
+            }
             if (started && verboseLogging)
             {
                 Debug.Log($"[Cadence] Layer {layerIndex} -> {config.clip.name} (RM={config.rootMotionWeight:0.00}, Prio={config.priority})", this);

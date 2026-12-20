@@ -77,7 +77,8 @@ namespace Cadence
         public void ReceiveRootMotionDelta(Vector3 deltaPosition, Quaternion deltaRotation, float rootMotionWeight)
         {
             pendingRootMotionDelta += deltaPosition;
-            pendingRootMotionRotation = Quaternion.Slerp(pendingRootMotionRotation, deltaRotation, Mathf.Clamp01(rootMotionWeight));
+            // Accumulate raw deltas; MoveHybrid applies the weight once (it was previously applied twice).
+            pendingRootMotionRotation = deltaRotation * pendingRootMotionRotation;
             pendingRootMotionWeight = Mathf.Max(pendingRootMotionWeight, Mathf.Clamp01(rootMotionWeight));
         }
 

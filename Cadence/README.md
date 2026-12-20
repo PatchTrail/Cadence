@@ -23,3 +23,9 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - [Masking & Layering Guide](Docs/01_Masking_And_Layering.md)
 - [Root Motion & Traversal Guide](Docs/02_RootMotion_And_Traversal.md)
 - [Controls, Foot IK & Tools Guide](Docs/03_Controls_FootIK_And_Tools.md)
+
+## Known Limitations
+- **Vaulting is not implemented.** `Vaultable` surfaces are tag/gizmo only; `CadenceMoveState.Vaulting` is never entered.
+- **Crawling** is entered when crouched under blocked headroom; the `Crawlable` tag is not read yet.
+- **Foot IK** needs `OnAnimatorIK` callbacks (Animator Controller with *IK Pass*); see the Foot IK guide.
+- No camera rig is included; `CadenceInputReader.LookInput` is exposed but unused.

@@ -2,8 +2,7 @@
     "name": "Cadence",
     "rootNamespace": "Cadence",
     "references": [
-        "Unity.InputSystem",
-        "Unity.Mathematics"
+        "Unity.InputSystem"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

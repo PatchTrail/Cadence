@@ -21,6 +21,13 @@ namespace Cadence.Editor
 
             if (go.GetComponent<Animator>() == null) Undo.AddComponent<Animator>(go);
             if (go.GetComponent<CapsuleCollider>() == null) Undo.AddComponent<CapsuleCollider>(go);
+
+            // A collider moved by transform without a Rigidbody is treated as a static collider that
+            // is rebuilt every move (slow, and no trigger events). A kinematic Rigidbody avoids both.
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb == null) rb = Undo.AddComponent<Rigidbody>(go);
+            rb.isKinematic = true;
+            rb.useGravity = false;
             if (go.GetComponent<CadenceAnimator>() == null) Undo.AddComponent<CadenceAnimator>(go);
             if (go.GetComponent<CadenceKinematicMotor>() == null) Undo.AddComponent<CadenceKinematicMotor>(go);
             if (go.GetComponent<CadenceInputReader>() == null) Undo.AddComponent<CadenceInputReader>(go);

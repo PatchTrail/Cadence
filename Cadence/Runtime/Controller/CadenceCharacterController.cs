@@ -65,6 +65,8 @@ namespace Cadence
         [Header("Climbing")]
         [Range(1f, 10f)] public float climbSpeed = 3.2f;
         [Range(0.4f, 1.5f)] public float climbProbeDistance = 0.75f;
+        [Tooltip("Cooldown after detaching from a climb so holding Climb doesn't re-attach on the next frame.")]
+        [Range(0.05f, 1.0f)] public float climbReattachCooldown = 0.3f;
 
         [Header("Animation Clips (Optional Drag-and-Drop)")]
         public CadenceClipConfig idleClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Idle };
@@ -76,6 +78,10 @@ namespace Cadence
         public CadenceClipConfig wallRunLeftClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
         public CadenceClipConfig wallRunRightClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
         public CadenceClipConfig climbClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
+        [Tooltip("Optional. Falls back to crouchClip while crawling under low ceilings.")]
+        public CadenceClipConfig crawlClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
+        [Tooltip("Optional. Played while airborne once higher-priority clips (jump) have finished.")]
+        public CadenceClipConfig fallClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
 
         public CadenceMoveState MoveState { get; private set; } = CadenceMoveState.Grounded;
         public Vector3 WorldVelocity => motor != null ? motor.CurrentVelocity : Vector3.zero;
@@ -95,6 +101,7 @@ namespace Cadence
         private float lastGroundedTime = -10f;
         private float slideTimer;
         private float wallCooldownTimer;
+        private float climbCooldownTimer;
         private Vector3 activeWallNormal;
         private int activeWallSide;
         private CadenceSurface activeWallSurface;
@@ -119,7 +126,10 @@ namespace Cadence
             if (dt <= 0f) return;
 
             if (wallCooldownTimer > 0f) wallCooldownTimer -= dt;
-            if (motor.IsGrounded) lastGroundedTime = Time.time;
+            if (climbCooldownTimer > 0f) climbCooldownTimer -= dt;
+            // Only refresh coyote time while not rising, so the ground probe still reading "grounded"
+            // for a few frames after take-off (high frame rates) can't grant a second jump.
+            if (motor.IsGrounded && verticalVelocity <= 0.01f) lastGroundedTime = Time.time;
 
             DesiredMoveDirection = ComputeDesiredMoveDirection(input.MoveInput);
 
@@ -165,7 +175,7 @@ namespace Cadence
             }
 
             // Try attaching to a Climbable wall straight ahead.
-            if (input.ClimbHeld && motor.ProbeForwardWall(transform.forward, climbProbeDistance, 0.6f, out RaycastHit climbHit, out CadenceSurface climbSurf))
+            if (input.ClimbHeld && climbCooldownTimer <= 0f && motor.ProbeForwardWall(transform.forward, climbProbeDistance, 0.6f, out RaycastHit climbHit, out CadenceSurface climbSurf))
             {
                 if (climbSurf != null && climbSurf.IsClimbable)
                 {
@@ -235,9 +245,19 @@ namespace Cadence
             Vector3 desiredDisp = (planarVelocity + Vector3.up * verticalVelocity) * dt;
             motor.MoveHybrid(desiredDisp, dt, allowGroundSnap: verticalVelocity <= 0f);
 
-            MoveState = !motor.IsGrounded
-                ? CadenceMoveState.Airborne
-                : (wantsCrouch ? CadenceMoveState.Crouching : CadenceMoveState.Grounded);
+            if (!motor.IsGrounded)
+            {
+                MoveState = CadenceMoveState.Airborne;
+            }
+            else if (wantsCrouch)
+            {
+                // Crawling = crouched under geometry that blocks standing up.
+                MoveState = motor.HasHeadroom(motor.standingHeight) ? CadenceMoveState.Crouching : CadenceMoveState.Crawling;
+            }
+            else
+            {
+                MoveState = CadenceMoveState.Grounded;
+            }
         }
 
         private void EnterSlide()
@@ -351,6 +371,7 @@ namespace Cadence
         {
             if (!input.ClimbHeld || jumpPressed)
             {
+                climbCooldownTimer = climbReattachCooldown;
                 activeWallSurface = null;
                 cadenceAnim.ReleaseLayerPriority(0);
                 if (jumpPressed)
@@ -366,6 +387,7 @@ namespace Cadence
                 || surf == null || !surf.IsClimbable)
             {
                 // Cleared the top edge — give a gentle hop onto the ledge!
+                climbCooldownTimer = climbReattachCooldown;
                 activeWallSurface = null;
                 verticalVelocity = jumpForce * 0.55f;
                 planarVelocity = transform.forward * 2.5f;
@@ -391,7 +413,7 @@ namespace Cadence
             {
                 footIK.SetSurfaceMode(-activeWallNormal, 0.9f);
             }
-            else if (MoveState == CadenceMoveState.Grounded || MoveState == CadenceMoveState.Crouching)
+            else if (MoveState == CadenceMoveState.Grounded || MoveState == CadenceMoveState.Crouching || MoveState == CadenceMoveState.Crawling)
             {
                 footIK.SetSurfaceMode(Vector3.down, 1f);
             }
@@ -415,6 +437,14 @@ namespace Cadence
 
                 case CadenceMoveState.Sliding:
                     // Slide clip is already playing with Traversal priority.
+                    break;
+
+                case CadenceMoveState.Airborne:
+                    cadenceAnim.Play(fallClip, 0);
+                    break;
+
+                case CadenceMoveState.Crawling:
+                    cadenceAnim.Play(crawlClip.IsValid ? crawlClip : crouchClip, 0);
                     break;
 
                 case CadenceMoveState.Crouching:

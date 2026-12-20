@@ -167,6 +167,19 @@ namespace Cadence
             for (int i = 0; i < slots.Count; i++)
             {
                 var s = slots[i];
+
+                // Playables only loop a clip if the clip asset's own Loop Time flag is set, so honor
+                // CadenceClipConfig.loop by wrapping time manually (predicting this frame's advance).
+                if (s.Config.loop && s.Config.clip != null && s.Config.clip.length > 1e-5f)
+                {
+                    double length = s.Config.clip.length;
+                    double t = s.Playable.GetTime();
+                    if (t + deltaTime * s.Config.speed >= length)
+                    {
+                        s.Playable.SetTime(System.Math.Max(0d, t + deltaTime * s.Config.speed - length));
+                    }
+                }
+
                 s.Weight = Mathf.MoveTowards(s.Weight, s.TargetWeight, s.FadeSpeed * deltaTime);
                 slots[i] = s;
                 weightSum += s.Weight;
@@ -189,7 +202,9 @@ namespace Cadence
                 float normalizedW = weightSum > 1e-5f ? s.Weight / weightSum : 0f;
                 Mixer.SetInputWeight(i, normalizedW);
 
-                bool isPrimary = i == slots.Count - 1 && s.TargetWeight > 0.5f;
+                // Only the newest clip has a target weight above 0 (Play() zeroes the rest), and slot order is
+                // not stable after swap-removal, so identify it by target weight rather than by index.
+                bool isPrimary = s.TargetWeight > 0.5f;
                 if (isPrimary && s.Config.clip != null && s.Config.clip.length > 1e-5f)
                 {
                     float rawTime = (float)s.Playable.GetTime();

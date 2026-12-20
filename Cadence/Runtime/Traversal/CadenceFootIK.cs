@@ -48,10 +48,28 @@ namespace Cadence
         private float currentWeight;
         private Vector3 probeDirection = Vector3.down;
         private float targetWeight = 1f;
+        private bool ikCallbackSeen;
+        private int framesWaited;
+
+        /// <summary>True once Unity has actually invoked OnAnimatorIK on this Animator.</summary>
+        public bool IsReceivingIKCallbacks => ikCallbackSeen;
 
         private void Awake()
         {
             animator = GetComponent<Animator>();
+        }
+
+        private void Update()
+        {
+            // OnAnimatorIK is only invoked for Animator Controller layers with "IK Pass" enabled and may
+            // never fire when the Animator is driven purely by a PlayableGraph. Fail loudly, not silently.
+            if (!ikCallbackSeen && enableFootIK && framesWaited >= 0 && ++framesWaited >= 120)
+            {
+                framesWaited = -1;
+                Debug.LogWarning("[Cadence] CadenceFootIK has not received OnAnimatorIK after 120 frames, so Foot IK is inactive. " +
+                                 "Unity only calls OnAnimatorIK for Animator Controller layers with 'IK Pass' enabled; " +
+                                 "a PlayableGraph-only Animator may never receive it.", this);
+            }
         }
 
         /// <summary>
@@ -72,6 +90,8 @@ namespace Cadence
             {
                 return;
             }
+
+            ikCallbackSeen = true;
 
             float goal = enableFootIK ? targetWeight * ikWeight : 0f;
             currentWeight = Mathf.MoveTowards(currentWeight, goal, weightBlendSpeed * Time.deltaTime);
@@ -112,7 +132,14 @@ namespace Cadence
             if (Physics.Raycast(origin, probeDirection, out RaycastHit hit, rayStartHeight + rayLength, groundMask, QueryTriggerInteraction.Ignore))
             {
                 didHit = true;
-                Vector3 targetPos = hit.point + hit.normal * footHeightOffset;
+                // Keep the animated foot lift so swing-phase feet still leave the ground; only the
+                // difference between the animated ground plane and the real ground is corrected.
+                float lift = footHeightOffset;
+                if (probeDirection.y < -0.7f)
+                {
+                    lift = Mathf.Max(footHeightOffset, Vector3.Dot(footBone.position - transform.position, -probeDirection));
+                }
+                Vector3 targetPos = hit.point + hit.normal * lift;
                 Quaternion currentRot = animator.GetIKRotation(goal);
                 Quaternion alignRot = Quaternion.FromToRotation(-probeDirection, hit.normal) * currentRot;
 
