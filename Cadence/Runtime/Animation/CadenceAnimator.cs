@@ -250,6 +250,14 @@ namespace Cadence
         }
 
         /// <summary>
+        /// Plays a reusable <see cref="CadenceTransitionAsset"/> on the specified layer index.
+        /// </summary>
+        public bool Play(CadenceTransitionAsset asset, int layerIndex = 0, Action onEnd = null, bool forceInterrupt = false)
+        {
+            return asset != null && asset.IsValid && Play(asset.config, layerIndex, onEnd, forceInterrupt);
+        }
+
+        /// <summary>
         /// Plays a <see cref="CadenceClipConfig"/> on the specified layer index.
         /// </summary>
         public bool Play(CadenceClipConfig config, int layerIndex = 0, Action onEnd = null, bool forceInterrupt = false)

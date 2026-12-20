@@ -100,6 +100,8 @@ namespace Cadence
         public CadenceClipConfig crouchClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
         public CadenceClipConfig wallRunLeftClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
         public CadenceClipConfig wallRunRightClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
+        [Tooltip("Optional headfirst wall-run entry clip played when approaching a WallRunnable wall straight on.")]
+        public CadenceClipConfig wallRunEntryClip = new CadenceClipConfig { loop = false, priority = CadencePriority.Traversal };
         public CadenceClipConfig climbClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Traversal };
         [Tooltip("Optional. Falls back to crouchClip while crawling under low ceilings.")]
         public CadenceClipConfig crawlClip = new CadenceClipConfig { loop = true, priority = CadencePriority.Locomotion };
@@ -135,6 +137,7 @@ namespace Cadence
         private CadenceAnimator cadenceAnim;
         private CadenceInputReader input;
         private CadenceFootIK footIK;
+        private CadenceWallSensor wallSensor;
 
         private Vector3 planarVelocity;
         private float verticalVelocity;
@@ -160,6 +163,7 @@ namespace Cadence
             cadenceAnim = GetComponent<CadenceAnimator>();
             input = GetComponent<CadenceInputReader>();
             footIK = GetComponent<CadenceFootIK>();
+            wallSensor = GetComponent<CadenceWallSensor>();
             cadenceAnim.SetRootMotionReceiver(motor);
 
             if (cameraTransform == null && Camera.main != null)
@@ -264,10 +268,27 @@ namespace Cadence
                 }
             }
 
-            // Try attaching to a WallRunnable wall on left/right when airborne & moving fast enough.
-            // Uses per-wall cooldown so you can immediately ping-pong L -> R -> L -> R across corridors!
+            // Try attaching to a WallRunnable wall when airborne & moving fast enough.
+            // Uses CadenceWallSensor (if present) to distinguish headfirst entry vs. side attach,
+            // and per-wall cooldown so you can immediately ping-pong L -> R -> L -> R across corridors!
             if (!motor.IsGrounded && planarVelocity.magnitude >= wallRunMinSpeed)
             {
+                if (wallSensor != null && wallSensor.HasHeadOnWall && wallSensor.ForwardSurface != null && wallSensor.ForwardSurface.IsWallRunnable)
+                {
+                    bool blockedHeadOn = wallSensor.ForwardHit.collider == lastWallCollider && wallCooldownTimer > 0f;
+                    if (!blockedHeadOn)
+                    {
+                        MoveState = CadenceMoveState.WallRunning;
+                        activeWallNormal = wallSensor.ForwardHit.normal;
+                        activeWallSide = input.MoveInput.x < -0.1f ? -1 : 1;
+                        activeWallSurface = wallSensor.ForwardSurface;
+                        lastWallCollider = wallSensor.ForwardHit.collider;
+                        verticalVelocity = Mathf.Max(verticalVelocity, 2.2f);
+                        if (wallRunEntryClip.IsValid) cadenceAnim.Play(wallRunEntryClip, 0, null, true);
+                        return;
+                    }
+                }
+
                 if (motor.ProbeSideWall(transform.right, wallProbeDistance, out RaycastHit wallHit, out int side, out CadenceSurface wallSurf))
                 {
                     bool blockedBySameWall = wallHit.collider == lastWallCollider && wallCooldownTimer > 0f;

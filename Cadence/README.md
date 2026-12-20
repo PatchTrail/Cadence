@@ -24,6 +24,12 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - [Root Motion & Traversal Guide](Docs/02_RootMotion_And_Traversal.md)
 - [Controls, Foot IK & Tools Guide](Docs/03_Controls_FootIK_And_Tools.md)
 
+## What's New in v1.4
+- **`CadenceWallSensor`**: Dedicated capsule-space wall sensor (separating state detection from swinging bone rays) tracking `HasLeftWall`, `HasRightWall`, `HasHeadOnWall`, `HeadOnApproachDot`, and resolved `CadenceSurface` tags — plus Scene view gizmos.
+- **Headfirst Wall-Run Entry**: Approaching a `WallRunnable` wall straight on triggers `wallRunEntryClip` with a brief vertical lift and redirects smoothly left or right based on player input.
+- **`CadenceTransitionAsset` (`Assets > Create > Cadence > Transition Asset`)**: Animancer-inspired reusable `ScriptableObject` transition configs playable directly via `cadenceAnim.Play(transitionAsset)`.
+- **`CadenceLinearMixer`**: Clean-room 1D Playables blend mixer with damped parameter smoothing and automatic threshold sorting.
+
 ## What's New in v1.3
 - **Procedural Parkour Layer (`CadenceProceduralParkour`)**: Works in `LateUpdate` on top of *any* basic Run/Jump animation (PlayableGraph-only or child `Vex_Model` rigs):
   - **Wall-Run Body Lean**: Tilts the visual model outward away from the active wall.
