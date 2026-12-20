@@ -1,0 +1,25 @@
+{
+    "name": "Cadence.Cinemachine",
+    "rootNamespace": "Cadence.Cinemachine",
+    "references": [
+        "Cadence",
+        "Unity.Cinemachine"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "CADENCE_HAS_CINEMACHINE"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.cinemachine",
+            "expression": "3.0.0",
+            "define": "CADENCE_HAS_CINEMACHINE"
+        }
+    ],
+    "noEngineReferences": false
+}

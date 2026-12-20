@@ -68,6 +68,7 @@ namespace Cadence.Editor
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
+                    if (GUILayout.Button("Add 3rd-Person Orbit Camera")) CadenceMenuItems.CreateOrbitCamera();
                     if (GUILayout.Button("New Surface Profile")) CreateSurfaceProfileAsset();
                     if (GUILayout.Button("Open Clip Trimmer")) CadenceClipTrimmerWindow.Open();
                 }

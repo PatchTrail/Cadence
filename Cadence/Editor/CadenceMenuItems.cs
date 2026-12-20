@@ -36,6 +36,30 @@ namespace Cadence.Editor
             if (go.GetComponent<CadenceCharacterController>() == null) Undo.AddComponent<CadenceCharacterController>(go);
         }
 
+        [MenuItem("GameObject/Cadence/Create 3rd-Person Orbit Camera", false, 11)]
+        public static void CreateOrbitCamera()
+        {
+            var cam = Camera.main;
+            GameObject go;
+            if (cam != null)
+            {
+                go = cam.gameObject;
+            }
+            else
+            {
+                go = new GameObject("Cadence Orbit Camera");
+                Undo.RegisterCreatedObjectUndo(go, "Create Cadence Orbit Camera");
+                Undo.AddComponent<Camera>(go);
+                go.tag = "MainCamera";
+            }
+
+            if (go.GetComponent<CadenceOrbitCamera>() == null)
+            {
+                Undo.AddComponent<CadenceOrbitCamera>(go);
+            }
+            Selection.activeGameObject = go;
+        }
+
         [MenuItem("GameObject/Cadence/Traversal Surfaces/Wall-Run Wall", false, 20)]
         public static void CreateWallRunWall()
         {

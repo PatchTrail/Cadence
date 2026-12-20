@@ -24,6 +24,10 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - [Root Motion & Traversal Guide](Docs/02_RootMotion_And_Traversal.md)
 - [Controls, Foot IK & Tools Guide](Docs/03_Controls_FootIK_And_Tools.md)
 
+## What's New in v1.2
+- **Zero-Dependency 3rd-Person Orbit Camera (`CadenceOrbitCamera`)**: Reads `LookInput`, dynamically lowers for crouch/crawl/slide, pushes shoulder away from active walls, adds speed FOV kick + Dutch roll + landing thud, and uses asymmetric fast-in/slow-out sphere-cast collision.
+- **Optional Cinemachine 3.x Bridge (`CadenceCinemachineBridge`)**: Lives in its own `Cadence.Cinemachine` asmdef using `versionDefines` (`CADENCE_HAS_CINEMACHINE`) — zero errors without Cinemachine, auto-enables when `com.unity.cinemachine` 3.0+ is installed.
+
 ## What's New in v1.1
 - **Child-`Animator` Bridge (`CadenceAnimatorBridge`)**: Supports `Vex_Player` &rarr; child `Vex_Model` hierarchies automatically with zero manual wiring.
 - **Two-Bone `LateUpdate` Foot IK**: Analytic law-of-cosines solver that works on PlayableGraph-only Animators (no Animator Controller required!), preserves animated foot lift, and aligns feet against walls on wall-runs.
@@ -33,6 +37,5 @@ A clean-room **Playables animation, masking, zero snap-back root motion, surface
 - **Lean & Tilt Signals**: Exposes smoothed `WallLeanAngle` and `SlideTilt` for camera rigs and character tilt.
 
 ## Known Limitations
-- No camera rig is included; `CadenceInputReader.LookInput` is exposed for your camera script.
 - `Crawlable` tag is gizmo/metadata only; crawling triggers under any collider blocking standing headroom.
 - Root motion deltas received in `OnAnimatorMove` are consumed on the next frame's `Update` sweep.
